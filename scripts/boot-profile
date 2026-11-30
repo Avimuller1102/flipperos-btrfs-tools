@@ -109,6 +109,15 @@ say() {
     return 0
 }
 
+# Tell the MCU what is coming, on the handovers without systemd: under systemd the image's
+# kexec and soft-reboot units do it. A kernel without the state refuses it, which is harmless.
+mcu_state() {
+    for _f in /sys/bus/i2c/drivers/flipper-one-mcu/*/cpustate; do
+        [ -w "$_f" ] && echo "$1" > "$_f" 2>/dev/null
+    done
+    return 0
+}
+
 # Copy this machine's /memory node onto the assembled device tree with libfdt (0.03s).
 #
 # A shipped dtb describes the board, not its RAM: U-Boot writes /memory at every cold
@@ -420,6 +429,7 @@ boot_raw() {
     fi
     say "kexec into $_what, no systemd, jumping straight in"
     sync
+    mcu_state kexec-request
     kexec -e || die "kexec -e refused, though the load succeeded"
 }
 
@@ -798,6 +808,7 @@ pivot_switch_root() {
     trap - EXIT INT TERM HUP
     sync
     say "asking init to hand over: SIGQUIT, then boot-pivot as PID 1"
+    mcu_state pivot-request
     kill -QUIT 1 || die "cannot signal init"
     # Exiting would tell the menu the boot is over and put a screen back over the handover.
     while : ; do sleep 1; done
@@ -928,4 +939,5 @@ awk '$3 == "btrfs" { print $2 }' /proc/self/mounts | sort -r | while read -r _m;
 done
 
 sync
+mcu_state kexec-request
 kexec -e || die "kexec -e refused, though the load succeeded"
