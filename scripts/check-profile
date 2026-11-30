@@ -222,17 +222,16 @@ btrfs subvolume snapshot -r "$PROF" "$TOP/$probe" >/dev/null || die "Cannot snap
 
 # Each path the diff touches, once, as the stream goes, so the check can stop it early. An
 # 'x' line marks an xattr change, which cannot be compared here (no getfattr). Orphans
-# (o<ino>-<gen>-0) are send's temporary names, always renamed or unlinked later. Whitespace
-# in names comes escaped as '\ '.
+# (o<ino>-<gen>-0) are send's temporary names, always renamed or unlinked later. Names come
+# escaped (DUMP_AWK).
 status=$({ btrfs send -q --no-data -p "$STOCK" "$TOP/$probe" || echo send >> "$failed"; } |
     { btrfs receive --dump || echo receive >> "$failed"; } |
-    awk -v pre="./$probe/" -v owned="$owned" '
+    LC_ALL=C awk -v pre="./$probe/" -v owned="$owned" "$DUMP_AWK"'
     BEGIN {
-        n = split(ENVIRON["CHECK_PROFILE_IGNORE"], re, "\n"); sp = sprintf("%c", 1)
+        n = split(ENVIRON["CHECK_PROFILE_IGNORE"], re, "\n")
         while ((getline l < owned) > 0) own[l] = 1
     }
     function emit(p, x,   i, k, c) {
-        gsub(sp, " ", p)
         if (index(p, pre) != 1) return
         p = substr(p, length(pre) + 1)
         if (p ~ /^o[0-9]+-[0-9]+-[0-9]+(\/|$)/) return
@@ -251,11 +250,13 @@ status=$({ btrfs send -q --no-data -p "$STOCK" "$TOP/$probe" || echo send >> "$f
         fflush()
     }
     {
-        gsub(/\\ /, sp)
-        op = $1
+        m = dump_fields($0); op = F[1]
         if (op == "snapshot" || op == "subvol" || op == "utimes" || op == "end") next
-        if (op == "rename") { d = $3; sub(/^dest=/, "", d); emit($2, 0); emit(d, 0); next }
-        emit($2, op == "set_xattr" || op == "remove_xattr")
+        if (op == "rename") {
+            for (j = 3; j <= m; j++) if (F[j] ~ /^dest=/) { emit(dump_path(substr(F[j], 6)), 0); break }
+            emit(dump_path(F[2]), 0); next
+        }
+        emit(dump_path(F[2]), op == "set_xattr" || op == "remove_xattr")
     }' | check_paths)
 
 # Stopping early cuts the stream, so send and receive fail then by design.

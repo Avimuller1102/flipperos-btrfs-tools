@@ -273,6 +273,48 @@ RUNTIME_STATE='^etc/(machine-id|machine-info|hostname|ld\.so\.cache|\.updated)$
 ^var/(tmp|cache|log)(/|$)
 ^tmp(/|$)'
 
+# awk functions for reading `btrfs receive --dump`, which escapes a name C-style: a space as
+# '\ ', a backslash as '\\', control characters as '\n' and the like, and every other byte
+# that is not printable ASCII (UTF-8 among them) as '\ooo'. dump_fields splits a line into
+# F[1..n] at the unescaped spaces, dump_path undoes the escapes. Run the awk under LC_ALL=C,
+# so sprintf("%c") gives back a byte rather than a character.
+DUMP_AWK='
+function dump_fields(l,   i, c, t, n, in_t) {
+    if (index(l, "\\") == 0) return split(l, F, " ")
+    n = 0; t = ""; in_t = 0
+    for (i = 1; i <= length(l); i++) {
+        c = substr(l, i, 1)
+        if (c == "\\") { t = t c substr(l, i + 1, 1); i++; in_t = 1 }
+        else if (c == " " || c == "\t") { if (in_t) { F[++n] = t; t = ""; in_t = 0 } }
+        else { t = t c; in_t = 1 }
+    }
+    if (in_t) F[++n] = t
+    return n
+}
+function dump_path(s,   i, c, o) {
+    if (index(s, "\\") == 0) return s
+    o = ""
+    for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c != "\\") { o = o c; continue }
+        c = substr(s, ++i, 1)
+        if (c ~ /[0-7]/) {
+            o = o sprintf("%c", c * 64 + substr(s, i + 1, 1) * 8 + substr(s, i + 2, 1)); i += 2
+        }
+        else if (c == "a") o = o "\a"
+        else if (c == "b") o = o "\b"
+        else if (c == "e") o = o sprintf("%c", 27)
+        else if (c == "f") o = o "\f"
+        else if (c == "n") o = o "\n"
+        else if (c == "r") o = o "\r"
+        else if (c == "t") o = o "\t"
+        else if (c == "v") o = o "\v"
+        else o = o c
+    }
+    return o
+}
+'
+
 # A newline, to split the two-line output of one command run on two files.
 NL='
 '
